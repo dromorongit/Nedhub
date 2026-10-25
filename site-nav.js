@@ -16,7 +16,6 @@
 
   var css = [
     'body{margin:0}',
-    'body{overflow-x:clip}',
     '#nh-site-nav.nh-top,#nh-site-nav.nh-top *{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility}',
     '#nh-site-nav.nh-top{background:#ffffff;border-bottom:1px solid #dde3ec;position:sticky;top:0;z-index:1001;backdrop-filter:saturate(180%) blur(8px);font-family:"Manrope","Segoe UI",Tahoma,sans-serif;font-size:16px;font-weight:400;line-height:1.5;letter-spacing:normal;text-transform:none;box-sizing:border-box;color:#0B132B;width:100%;margin:0;padding:0}',
     '#nh-site-nav.nh-top *,#nh-site-nav.nh-top *::before,#nh-site-nav.nh-top *::after{box-sizing:border-box}',
