@@ -12,8 +12,6 @@ const router = express.Router();
 
 // Body limit for this route: 20 KB (global parser is 10 KB, so this route
 // never accepts more than 20 KB of JSON).
-router.use(express.json({ limit: '20kb' }));
-
 // Rate limit: at most 5 requests per IP per 15 minutes on this route.
 const contactLimiter = rateLimit({
 	windowMs: 15 * 60 * 1000, // 15 minutes
@@ -25,7 +23,6 @@ const contactLimiter = rateLimit({
 	standardHeaders: true,
 	legacyHeaders: false
 });
-router.use(contactLimiter);
 
 // Brevo configuration (same provider and verified sender as careers emails)
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
@@ -266,7 +263,7 @@ const contactService = {
 	sendVisitorAutoReply
 };
 
-router.post('/contact', async (req, res) => {
+router.post('/contact', contactLimiter, async (req, res) => {
 	// Honeypot: if filled, pretend success and send nothing.
 	if (req.body.website != null && String(req.body.website).trim() !== '') {
 		return res.status(200).json({ success: true });
