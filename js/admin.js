@@ -284,13 +284,13 @@ function switchSection(section) {
     document.querySelectorAll('.admin-nav-item').forEach(item => {
         item.classList.remove('active');
     });
-    document.querySelector(`.admin-nav-item[data-section="${section}"]`).classList.add('active');
+    const navItem = document.querySelector(`.admin-nav-item[data-section="${section}"]`); if (navItem) navItem.classList.add('active');
     
     // Update sections
     document.querySelectorAll('.admin-section').forEach(sec => {
         sec.classList.remove('active');
     });
-    document.getElementById(`${section}Section`).classList.add('active');
+    const sectionIds = { 'cvtemplates': 'cvTemplatesSection', 'change-password': 'changePasswordSection' }; const sectionEl = document.getElementById(sectionIds[section] || `${section}Section`); if (sectionEl) sectionEl.classList.add('active');
     
     // Update header
     const titles = {
