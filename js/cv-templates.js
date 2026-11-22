@@ -53,7 +53,8 @@ document.addEventListener('DOMContentLoaded', function() {
                     description: template.description,
                     downloadCount: template.downloadCount || 0,
                     isPremium: template.price > 0,
-                    featured: template.featured || false
+                    featured: template.featured || false,
+                    previewImages: Array.isArray(template.previewImages) && template.previewImages.length ? template.previewImages : (template.thumbnailUrl ? [template.thumbnailUrl] : [])
                 }));
                 console.log('Templates loaded from database:', templates.length);
                 return true;
@@ -106,14 +107,15 @@ document.addEventListener('DOMContentLoaded', function() {
             return `
                 <div class="cv-template-card scroll-animate" data-category="${template.category?.toLowerCase() || 'other'}" data-price="${template.isFree ? 'free' : 'paid'}" data-id="${template.id}">
                     <div class="template-preview">
-                        <img loading="lazy" src="${template.image}" alt="${template.name}">
+                        <img loading="lazy" src="${template.image}" alt="${escapeHtml(template.name)}">
                         <div class="template-overlay">
                             <button class="preview-btn" data-template="${template.id}"><i class="fas fa-eye"></i> Preview</button>
                         </div>
                         <span class="template-badge ${badgeClass}">${badgeText}</span>
                     </div>
                     <div class="template-info">
-                        <h3>${template.name}</h3>
+                        <button type="button" class="preview-card-btn" data-template="${template.id}"><i class="fas fa-eye"></i> Preview</button>
+                        <h3>${escapeHtml(template.name)}</h3>
                         <p class="template-desc">${template.description || ''}</p>
                         <div class="template-meta">
                             <span class="price">${priceLabel}</span>
@@ -132,8 +134,33 @@ document.addEventListener('DOMContentLoaded', function() {
         document.querySelectorAll('.buy-btn').forEach(btn => btn.addEventListener('click', handleBuyClick));
         document.querySelectorAll('.download-free-btn').forEach(btn => btn.addEventListener('click', handleFreeDownload));
         document.querySelectorAll('.preview-btn').forEach(btn => btn.addEventListener('click', handlePreviewClick));
+        if (templatesGrid) templatesGrid.addEventListener('click', function(e) {
+            const previewTrigger = e.target.closest('.preview-btn, .preview-card-btn') || (e.target.closest('.template-preview img') ? e.target.closest('.template-preview') : null);
+            // image click opens preview unless badge
+            let card = e.target.closest('.cv-template-card');
+            if (e.target.closest('.template-badge')) return;
+            if (e.target.closest('.template-preview img')) { openPreviewForCard(card); return; }
+            if (e.target.closest('.preview-btn, .preview-card-btn')) { openPreviewForCard(card); }
+        });
         if (closePaymentModalBtn) closePaymentModalBtn.addEventListener('click', closePaymentModal);
         if (closePreviewModalBtn) closePreviewModalBtn.addEventListener('click', closePreviewModal);
+        const prevBtn = document.querySelector('#preview-modal .preview-prev');
+        const nextBtn = document.querySelector('#preview-modal .preview-next');
+        if (prevBtn) prevBtn.addEventListener('click', function() { if (previewImages.length > 1) { previewIndex = (previewIndex - 1 + previewImages.length) % previewImages.length; renderPreviewImage(); } });
+        if (nextBtn) nextBtn.addEventListener('click', function() { if (previewImages.length > 1) { previewIndex = (previewIndex + 1) % previewImages.length; renderPreviewImage(); } });
+        const mainImg = document.getElementById('preview-main-img');
+        if (mainImg) {
+            let startX = 0;
+            mainImg.addEventListener('touchstart', function(e) { startX = e.changedTouches[0].clientX; }, { passive: true });
+            mainImg.addEventListener('touchend', function(e) {
+                const dx = e.changedTouches[0].clientX - startX;
+                if (Math.abs(dx) > 40 && previewImages.length > 1) {
+                    if (dx < 0) previewIndex = (previewIndex + 1) % previewImages.length;
+                    else previewIndex = (previewIndex - 1 + previewImages.length) % previewImages.length;
+                    renderPreviewImage();
+                }
+            }, { passive: true });
+        }
         document.querySelectorAll('.modal-overlay').forEach(overlay => {
             overlay.addEventListener('click', function(e) { if (e.target === this) closeAllModals(); });
         });
@@ -142,7 +169,13 @@ document.addEventListener('DOMContentLoaded', function() {
         if (downloadTemplateBtn) downloadTemplateBtn.addEventListener('click', handleDownloadSuccessModal);
         setupCardFormatting();
         setupFilters();
-        document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeAllModals(); });
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') closeAllModals();
+            if (previewModal && previewModal.classList.contains('active')) {
+                if (e.key === 'ArrowLeft') { previewIndex = (previewIndex - 1 + previewImages.length) % previewImages.length; renderPreviewImage(); }
+                if (e.key === 'ArrowRight') { previewIndex = (previewIndex + 1) % previewImages.length; renderPreviewImage(); }
+            }
+        });
     }
 
     async function checkPaymentReturn() {
@@ -210,13 +243,92 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     }
 
-    function handlePreviewClick(e) {
-        const btn = e.target.closest('.preview-btn');
-        const templateId = btn.dataset.template;
-        const template = templates.find(t => t.id === templateId);
-        const previewImg = document.getElementById('preview-full-img');
-        if (previewImg) previewImg.src = template?.image || btn.closest('.cv-template-card').querySelector('.template-preview img').src;
+    let previewImages = [];
+    let previewIndex = 0;
+    let previewOpener = null;
+
+    function escapeHtml(str) { return String(str == null ? '' : str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+
+    function openPreviewForCard(card) {
+        if (!card) return;
+        const id = card.dataset.id;
+        const template = templates.find(t => t.id === id);
+        if (!template) return;
+        previewImages = template.previewImages && template.previewImages.length ? template.previewImages : (template.image ? [template.image] : []);
+        previewIndex = 0;
+        previewOpener = document.activeElement;
+        const titleEl = document.getElementById('preview-template-title');
+        if (titleEl) titleEl.textContent = template.name;
+        const catEl = document.querySelector('#preview-modal .preview-category');
+        if (catEl) catEl.textContent = template.category || '';
+        const descEl = document.querySelector('#preview-modal .preview-description');
+        if (descEl) descEl.textContent = template.description || '';
+        const priceEl = document.querySelector('#preview-modal .preview-price');
+        if (priceEl) priceEl.textContent = template.isFree ? 'Free' : `₵${template.price}`;
+        // action button mirror
+        const actionBtn = document.getElementById('preview-action-btn');
+        const cardBtn = document.querySelector(`.buy-btn[data-template="${id}"], .download-free-btn[data-template="${id}"], .download-paid-btn[data-template="${id}"]`);
+        if (actionBtn) {
+            if (cardBtn) {
+                actionBtn.innerHTML = cardBtn.innerHTML;
+                actionBtn.onclick = function() {
+                    closePreviewModal();
+                    cardBtn.click();
+                };
+            } else {
+                actionBtn.textContent = 'Please refresh the page.';
+                actionBtn.onclick = function() { if (window.showNotification) showNotification('Please refresh the page.', 'error'); };
+            }
+        }
+        renderPreviewImage();
         openPreviewModal();
+        const modal = document.getElementById('preview-modal');
+        if (modal) { modal.focus(); }
+    }
+
+    function renderPreviewImage() {
+        const img = document.getElementById('preview-main-img');
+        if (img) {
+            img.alt = (templates.find(t=>t.id=== (document.querySelector('.cv-template-card[data-id]')?.dataset.id))?.name) || 'Template Preview';
+            img.src = previewImages[previewIndex] || '';
+            img.onerror = function() { this.src = (templates[0] && templates[0].image) || ''; };
+        }
+        const counter = document.getElementById('preview-counter');
+        if (counter) counter.textContent = previewImages.length ? `${previewIndex + 1} / ${previewImages.length}` : '';
+        const prev = document.querySelector('#preview-modal .preview-prev');
+        const next = document.querySelector('#preview-modal .preview-next');
+        if (prev) prev.style.display = previewImages.length > 1 ? '' : 'none';
+        if (next) next.style.display = previewImages.length > 1 ? '' : 'none';
+        if (counter) counter.style.display = previewImages.length > 1 ? '' : 'none';
+        // thumbs
+        const thumbs = document.getElementById('preview-thumbs');
+        if (thumbs) {
+            thumbs.innerHTML = '';
+            previewImages.forEach((url, i) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'preview-thumb' + (i === previewIndex ? ' active' : '');
+                const im = document.createElement('img');
+                im.src = url;
+                im.alt = 'thumb';
+                im.loading = 'lazy';
+                b.appendChild(im);
+                b.addEventListener('click', function() { previewIndex = i; renderPreviewImage(); });
+                thumbs.appendChild(b);
+            });
+        }
+        // preload next
+        if (previewImages.length > 1) {
+            const nextIdx = (previewIndex + 1) % previewImages.length;
+            const pre = new Image();
+            pre.src = previewImages[nextIdx];
+        }
+    }
+
+    function handlePreviewClick(e) {
+        const btn = e && e.target ? e.target.closest('.preview-btn') : null;
+        const card = btn ? btn.closest('.cv-template-card') : null;
+        if (card) openPreviewForCard(card);
     }
 
     function handlePaymentMethodChange(e) {
@@ -352,7 +464,7 @@ document.addEventListener('DOMContentLoaded', function() {
     function openPreviewModal() { if (previewModal) { previewModal.classList.add('active'); document.body.style.overflow = 'hidden'; } }
     function closePaymentModal() { if (paymentModal) { paymentModal.classList.remove('active'); document.body.style.overflow = ''; } }
     function closeSuccessModal() { if (successModal) { successModal.classList.remove('active'); document.body.style.overflow = ''; } }
-    function closePreviewModal() { if (previewModal) { previewModal.classList.remove('active'); document.body.style.overflow = ''; } }
+    function closePreviewModal() { if (previewModal) { previewModal.classList.remove('active'); document.body.style.overflow = ''; if (previewOpener && previewOpener.focus) previewOpener.focus(); } }
     function closeAllModals() { closePaymentModal(); closeSuccessModal(); closePreviewModal(); }
 
     function showNotification(message, type = 'success') {

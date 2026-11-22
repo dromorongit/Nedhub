@@ -250,11 +250,24 @@
 </div>
 
 <!-- Preview Modal -->
-<div class="modal-overlay" id="preview-modal">
+<div class="modal-overlay" id="preview-modal" role="dialog" aria-modal="true" aria-labelledby="preview-template-title">
   <div class="preview-modal">
     <button class="modal-close" id="close-preview-modal" type="button" aria-label="Close">&times;</button>
-    <div class="preview-content">
-      <img id="preview-full-img" src="" alt="Template Preview">
+    <div class="preview-gallery">
+      <div class="preview-main">
+        <button type="button" class="preview-nav preview-prev" aria-label="Previous image">&#10094;</button>
+        <img id="preview-main-img" src="" alt="Template Preview">
+        <button type="button" class="preview-nav preview-next" aria-label="Next image">&#10095;</button>
+        <span class="preview-counter" id="preview-counter"></span>
+      </div>
+      <div class="preview-thumbs" id="preview-thumbs"></div>
+    </div>
+    <div class="preview-details">
+      <h3 id="preview-template-title"></h3>
+      <p class="preview-category"></p>
+      <p class="preview-description"></p>
+      <p class="preview-price"></p>
+      <button type="button" class="preview-action-btn" id="preview-action-btn"></button>
     </div>
   </div>
 </div>
