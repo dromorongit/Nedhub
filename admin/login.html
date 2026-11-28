@@ -14,15 +14,30 @@
 <body class="admin-login-body">
     <div class="admin-login-container">
         <div class="admin-login-card">
-            <div class="admin-login-header">
-                <div class="admin-logo">
-                    <img src="../Nedhublogo.PNG" alt="Nedhub GH" style="height: 40px;">
+            <div class="admin-login-brand">
+                <div class="admin-brand-content">
+                    <div class="admin-brand-logo">
+                        <img src="../Nedhublogo.PNG" alt="Nedhub GH" style="height: 48px;">
+                    </div>
+                    <h1>Nedhub GH Admin</h1>
+                    <p>Unified management for recruitment, applications and CV templates.</p>
+                    <ul class="admin-brand-features">
+                        <li><i class="fas fa-briefcase"></i> Manage jobs & categories</li>
+                        <li><i class="fas fa-file-alt"></i> Review applications</li>
+                        <li><i class="fas fa-file-contract"></i> Manage CV templates</li>
+                    </ul>
                 </div>
-                <h1>Admin Panel</h1>
-                <p>Enter your credentials to access the dashboard</p>
             </div>
-            
-            <form id="adminLoginForm" class="admin-login-form">
+            <div class="admin-login-form-wrapper">
+                <div class="admin-login-header">
+                    <div class="admin-logo">
+                        <img src="../Nedhublogo.PNG" alt="Nedhub GH" style="height: 40px;">
+                    </div>
+                    <h1>Admin Panel</h1>
+                    <p>Enter your credentials to access the dashboard</p>
+                </div>
+                
+                <form id="adminLoginForm" class="admin-login-form">
                 <div class="form-group">
                     <label for="adminEmail">
                         <i class="fas fa-envelope"></i> Email
@@ -57,6 +72,7 @@
                     <span class="btn-icon">→</span>
                 </button>
             </form>
+            </div>
             
             <div class="admin-login-footer">
                 <a href="register.html" id="registerLink" style="display: none;">Initial Setup - Create Owner Account</a>
