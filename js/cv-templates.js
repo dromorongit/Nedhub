@@ -249,6 +249,24 @@ document.addEventListener('DOMContentLoaded', function() {
 
     function escapeHtml(str) { return String(str == null ? '' : str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
 
+    function showImagePlaceholder(imgEl) {
+        imgEl.style.display = 'none';
+        let ph = imgEl.parentElement.querySelector('.preview-placeholder');
+        if (!ph) {
+            ph = document.createElement('div');
+            ph.className = 'preview-placeholder';
+            ph.textContent = 'Preview not available';
+            imgEl.parentElement.insertBefore(ph, imgEl.nextSibling);
+        }
+        ph.style.display = '';
+    }
+
+    function clearImagePlaceholder(imgEl) {
+        imgEl.style.display = '';
+        const ph = imgEl.parentElement.querySelector('.preview-placeholder');
+        if (ph) ph.style.display = 'none';
+    }
+
     function openPreviewForCard(card) {
         if (!card) return;
         const id = card.dataset.id;
@@ -289,9 +307,10 @@ document.addEventListener('DOMContentLoaded', function() {
     function renderPreviewImage() {
         const img = document.getElementById('preview-main-img');
         if (img) {
+            clearImagePlaceholder(img);
             img.alt = (templates.find(t=>t.id=== (document.querySelector('.cv-template-card[data-id]')?.dataset.id))?.name) || 'Template Preview';
             img.src = previewImages[previewIndex] || '';
-            img.onerror = function() { this.src = (templates[0] && templates[0].image) || ''; };
+            img.onerror = function() { showImagePlaceholder(this); };
         }
         const counter = document.getElementById('preview-counter');
         if (counter) counter.textContent = previewImages.length ? `${previewIndex + 1} / ${previewImages.length}` : '';
@@ -312,6 +331,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 im.src = url;
                 im.alt = 'thumb';
                 im.loading = 'lazy';
+                im.onerror = function() { showImagePlaceholder(this); };
                 b.appendChild(im);
                 b.addEventListener('click', function() { previewIndex = i; renderPreviewImage(); });
                 thumbs.appendChild(b);
