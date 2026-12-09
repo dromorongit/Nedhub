@@ -13,6 +13,8 @@ const careerRoutes = require('./routes/careerRoutes');
 const contactRoutes = require('./routes/contact');
 const adminRoutes = require('./routes/adminRoutes');
 const { errorHandler, notFoundHandler } = require('./middlewares/errorHandler');
+const { CVTemplate } = require('./models/CVTemplate');
+const cvStorage = require('./services/cvStorage');
 
 const app = express();
 
@@ -32,9 +34,14 @@ console.log('[Server] MONGODB_URI:', process.env.MONGODB_URI ? '***set***' : 'NO
 console.log('[Server] BASE_URL:', process.env.BASE_URL);
 
 // Rate limiting
+const previewRouteRe = /^\/careers\/cv-templates\/[a-f0-9]{24}\/preview\/\d+$/;
 const limiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 100, // limit each IP to 100 requests per windowMs
+    skip: (req) => {
+        const relative = req.path.startsWith('/api/') ? req.path.slice(4) : req.path;
+        return previewRouteRe.test(relative);
+    },
     message: {
         success: false,
         message: 'Too many requests, please try again later.'
@@ -102,6 +109,15 @@ app.use(errorHandler);
 const startServer = async () => {
     try {
         await connectDB();
+        await cvStorage.ensureDirs();
+        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
+        const interrupted = await CVTemplate.updateMany(
+            { 'preview.status': 'processing', 'preview.startedAt': { $lt: fiveMinutesAgo } },
+            { $set: { 'preview.status': 'failed', 'preview.error': 'Preview was interrupted. Please retry.' } }
+        );
+        if (interrupted.modifiedCount > 0) {
+            console.log(`[Server] Marked ${interrupted.modifiedCount} interrupted CV template previews as failed.`);
+        }
     } catch (error) {
         console.warn('[Server] Starting in fallback mode (no database)');
     }

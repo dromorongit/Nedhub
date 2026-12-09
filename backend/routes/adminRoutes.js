@@ -1,12 +1,53 @@
 ﻿const express = require('express');
+const multer = require('multer');
+const path = require('path');
+const crypto = require('crypto');
 const { requireAdminAuth, handleAdminLogin, handleAdminLogout, handleOwnerRegistration, ACTIVITY_ACTIONS, logActivity } = require('../middlewares/auth');
 const jobController = require('../controllers/jobController');
 const applicationController = require('../controllers/applicationController');
 const adminController = require('../controllers/adminController');
 const cvTemplateController = require('../controllers/cvTemplateController');
+const cvStorage = require('../services/cvStorage');
 const { Admin } = require('../models/Admin');
 
 const router = express.Router();
+
+// ==================== CV TEMPLATE FILE UPLOAD (multer) ====================
+
+const cvUpload = multer({
+    storage: multer.diskStorage({
+        destination: function (_req, _file, cb) {
+            cb(null, cvStorage.tmpDir());
+        },
+        filename: function (_req, _file, cb) {
+            cb(null, crypto.randomBytes(16).toString('hex'));
+        }
+    }),
+    limits: {
+        fileSize: (parseInt(process.env.CV_MAX_UPLOAD_MB, 10) || 10) * 1024 * 1024,
+        files: 1
+    },
+    fileFilter: function (_req, file, cb) {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        if (ext !== '.docx') {
+            return cb(new Error('Please upload a Word (.docx) file.'), false);
+        }
+        cb(null, true);
+    }
+});
+
+function cvUploadErrorHandler(err, req, res, next) {
+    if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ success: false, message: 'File is too large (max 10 MB).' });
+        }
+        return res.status(400).json({ success: false, message: err.message || 'Upload error.' });
+    }
+    if (err) {
+        return res.status(400).json({ success: false, message: err.message || 'Upload error.' });
+    }
+    next();
+}
 
 // ==================== REGISTRATION ROUTE ====================
 
@@ -514,6 +555,51 @@ router.put('/admin/cv-templates/:id/restore', requireAdminAuth, (req, res, next)
         });
     }
     return cvTemplateController.restoreCVTemplate(req, res, next);
+});
+
+/**
+ * @route POST /api/admin/cv-templates/:id/file
+ * @desc Upload a Word (.docx) template file and start preview generation
+ * @access Private (Owner, Admin)
+ */
+router.post('/admin/cv-templates/:id/file', requireAdminAuth, (req, res, next) => {
+    if (!['owner', 'admin'].includes(req.admin.role)) {
+        return res.status(403).json({
+            success: false,
+            message: 'Access denied. Only owners and admins can upload CV template files.'
+        });
+    }
+    next();
+}, cvUpload.single('file'), cvTemplateController.uploadCVTemplateFile, cvUploadErrorHandler);
+
+/**
+ * @route GET /api/admin/cv-templates/:id/preview-status
+ * @desc Get preview generation status for a template
+ * @access Private (Owner, Admin)
+ */
+router.get('/admin/cv-templates/:id/preview-status', requireAdminAuth, (req, res, next) => {
+    if (!['owner', 'admin'].includes(req.admin.role)) {
+        return res.status(403).json({
+            success: false,
+            message: 'Access denied. Only owners and admins can view CV template preview status.'
+        });
+    }
+    return cvTemplateController.getPreviewStatus(req, res, next);
+});
+
+/**
+ * @route POST /api/admin/cv-templates/:id/preview/retry
+ * @desc Retry preview generation from the stored Word file
+ * @access Private (Owner, Admin)
+ */
+router.post('/admin/cv-templates/:id/preview/retry', requireAdminAuth, (req, res, next) => {
+    if (!['owner', 'admin'].includes(req.admin.role)) {
+        return res.status(403).json({
+            success: false,
+            message: 'Access denied. Only owners and admins can retry CV template previews.'
+        });
+    }
+    return cvTemplateController.retryPreview(req, res, next);
 });
 
 /**

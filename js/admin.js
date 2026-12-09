@@ -152,6 +152,27 @@ function initDashboard() {
     if (cvTemplateForm) {
         cvTemplateForm.addEventListener('submit', handleCVTemplateSubmit);
     }
+
+    // File upload zone
+    const cvFileUploadZone = document.getElementById('cvFileUploadZone');
+    const cvTemplateFileInput = document.getElementById('cvTemplateFileInput');
+    const cvFileRemove = document.getElementById('cvFileRemove');
+    if (cvFileUploadZone && cvTemplateFileInput) {
+        cvFileUploadZone.addEventListener('click', () => cvTemplateFileInput.click());
+        cvFileUploadZone.addEventListener('dragover', (e) => { e.preventDefault(); cvFileUploadZone.classList.add('drag-over'); });
+        cvFileUploadZone.addEventListener('dragleave', () => cvFileUploadZone.classList.remove('drag-over'));
+        cvFileUploadZone.addEventListener('drop', (e) => { e.preventDefault(); cvFileUploadZone.classList.remove('drag-over'); if (e.dataTransfer.files.length) handleFileSelect(e.dataTransfer.files[0]); });
+        cvTemplateFileInput.addEventListener('change', (e) => { if (e.target.files.length) handleFileSelect(e.target.files[0]); });
+    }
+    if (cvFileRemove) {
+        cvFileRemove.addEventListener('click', (e) => { e.stopPropagation(); clearFileSelection(); });
+    }
+
+    // Status change handler for publish gating
+    const cvTemplateStatus = document.getElementById('cvTemplateStatus');
+    if (cvTemplateStatus) {
+        cvTemplateStatus.addEventListener('change', updatePublishHelper);
+    }
     
     // Add User Button
     const addUserBtn = document.getElementById('addUserBtn');
@@ -1593,13 +1614,13 @@ async function loadCVTemplates() {
     }
 }
 
-function renderCVTemplates() {
+    function renderCVTemplates() {
     const tbody = document.getElementById('cvTemplatesTableBody');
     
     if (cvTemplates.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="7" class="loading-state">
+                <td colspan="8" class="loading-state">
                     <i class="fas fa-file-alt"></i> No CV templates found
                 </td>
             </tr>
@@ -1614,6 +1635,12 @@ function renderCVTemplates() {
         const priceBadge = template.price > 0 
             ? `<span class="status-badge status-premium">GHS ${template.price}</span>`
             : '<span class="status-badge status-free">FREE</span>';
+        
+        const previewStatus = template.preview?.status || 'none';
+        const previewBadgeClass = previewStatus === 'ready' ? 'ready' : previewStatus === 'processing' ? 'processing' : previewStatus === 'failed' ? 'failed' : 'none';
+        const previewBadgeText = previewStatus === 'ready' ? `${template.preview.pageCount || 0} pages` : 
+                                previewStatus === 'processing' ? 'Processing' :
+                                previewStatus === 'failed' ? 'Failed' : 'Not generated';
         
         const isArchived = template.status === 'Archived';
         
@@ -1635,6 +1662,11 @@ function renderCVTemplates() {
                 <td>
                     <span class="status-badge ${statusClass}">
                         ${escapeHtml(template.status)}
+                    </span>
+                </td>
+                <td>
+                    <span class="table-preview-status ${previewBadgeClass}">
+                        ${escapeHtml(previewBadgeText)}
                     </span>
                 </td>
                 <td>
@@ -1682,8 +1714,11 @@ function openCVTemplateModal() {
     currentCVTemplateId = null;
     document.getElementById('cvTemplateModalTitle').textContent = 'Add CV Template';
     document.getElementById('cvTemplateForm').reset();
+    clearFileSelection();
     document.getElementById('cvTemplateStatus').value = 'Draft';
     document.getElementById('cvTemplateCategory').value = '';
+    document.getElementById('cvPreviewStatusGroup').style.display = 'none';
+    updatePublishHelper();
     document.getElementById('cvTemplateModal').classList.add('active');
     document.body.style.overflow = 'hidden';
 }
@@ -1691,6 +1726,66 @@ function openCVTemplateModal() {
 function closeCVTemplateModal() {
     document.getElementById('cvTemplateModal').classList.remove('active');
     document.body.style.overflow = '';
+    if (cvPreviewPollTimer) { clearInterval(cvPreviewPollTimer); cvPreviewPollTimer = null; }
+}
+
+function clearFileSelection() {
+    const cvTemplateFileInput = document.getElementById('cvTemplateFileInput');
+    const cvFileSelected = document.getElementById('cvFileSelected');
+    const cvFileUploadContent = document.querySelector('.file-upload-content');
+    const cvFileError = document.getElementById('cvFileError');
+    if (cvTemplateFileInput) cvTemplateFileInput.value = '';
+    if (cvFileSelected) cvFileSelected.style.display = 'none';
+    if (cvFileUploadContent) cvFileUploadContent.style.display = 'flex';
+    if (cvFileError) { cvFileError.style.display = 'none'; cvFileError.textContent = ''; }
+    document.getElementById('cvTemplateFile').value = '';
+}
+
+function handleFileSelect(file) {
+    const cvFileError = document.getElementById('cvFileError');
+    const cvFileSelected = document.getElementById('cvFileSelected');
+    const cvFileUploadContent = document.querySelector('.file-upload-content');
+    const cvFileName = document.getElementById('cvFileName');
+    const cvFileSize = document.getElementById('cvFileSize');
+    const cvTemplateFile = document.getElementById('cvTemplateFile');
+    
+    if (!file.name.toLowerCase().endsWith('.docx')) {
+        if (cvFileError) { cvFileError.textContent = 'Please upload a Word (.docx) file.'; cvFileError.style.display = 'block'; }
+        return;
+    }
+    const maxSize = 10 * 1024 * 1024;
+    if (file.size > maxSize) {
+        if (cvFileError) { cvFileError.textContent = 'File is too large (max 10 MB).'; cvFileError.style.display = 'block'; }
+        return;
+    }
+    
+    if (cvFileError) { cvFileError.style.display = 'none'; cvFileError.textContent = ''; }
+    if (cvFileName) cvFileName.textContent = escapeHtml(file.name);
+    if (cvFileSize) cvFileSize.textContent = formatFileSize(file.size);
+    if (cvFileSelected) cvFileSelected.style.display = 'flex';
+    if (cvFileUploadContent) cvFileUploadContent.style.display = 'none';
+    if (cvTemplateFile) cvTemplateFile.value = '';
+}
+
+function formatFileSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function updatePublishHelper() {
+    const status = document.getElementById('cvTemplateStatus').value;
+    const helper = document.getElementById('cvStatusHelper');
+    const previewGroup = document.getElementById('cvPreviewStatusGroup');
+    const template = currentCVTemplateId ? cvTemplates.find(t => t.id === currentCVTemplateId) : null;
+    const previewReady = template && template.preview && template.preview.status === 'ready';
+    
+    if (status === 'Published' && !previewReady) {
+        if (helper) { helper.textContent = 'Preview must be ready before publishing'; helper.style.color = '#ef4444'; }
+        if (previewGroup) previewGroup.style.display = 'block';
+    } else {
+        if (helper) { helper.textContent = ''; }
+    }
 }
 
 function editCVTemplate(templateId) {
@@ -1705,12 +1800,162 @@ function editCVTemplate(templateId) {
     document.getElementById('cvTemplateDescription').value = template.description || '';
     document.getElementById('cvTemplateThumbnail').value = template.thumbnailUrl || '';
     document.getElementById('cvTemplateFile').value = template.templateFileUrl || '';
+    document.getElementById('cvTemplatePreviewImages').value = Array.isArray(template.previewImages) ? template.previewImages.join('\n') : '';
     document.getElementById('cvTemplatePrice').value = template.price || 0;
     document.getElementById('cvTemplateFeatured').checked = template.featured || false;
     document.getElementById('cvTemplateStatus').value = template.status || 'Draft';
     
+    clearFileSelection();
+    updatePreviewStatusUI(template);
+    updatePublishHelper();
+    
     document.getElementById('cvTemplateModal').classList.add('active');
     document.body.style.overflow = 'hidden';
+}
+
+function updatePreviewStatusUI(template) {
+    const group = document.getElementById('cvPreviewStatusGroup');
+    const badge = document.getElementById('cvPreviewStatusBadge');
+    const progress = document.getElementById('cvPreviewProgress');
+    const progressFill = document.getElementById('cvProgressFill');
+    const progressText = document.getElementById('cvProgressText');
+    const errorDiv = document.getElementById('cvPreviewError');
+    const actionsDiv = document.getElementById('cvPreviewActions');
+    const thumbsDiv = document.getElementById('cvPreviewThumbnails');
+    
+    if (!template.preview || template.preview.status === 'none') {
+        if (group) group.style.display = 'none';
+        return;
+    }
+    
+    if (group) group.style.display = 'block';
+    if (badge) {
+        badge.textContent = template.preview.status === 'processing' ? 'Processing...' : 
+                           template.preview.status === 'ready' ? `Ready (${template.preview.pageCount || 0} pages)` :
+                           template.preview.status === 'failed' ? 'Failed' : 'Not generated';
+        badge.className = 'preview-status-badge ' + (template.preview.status || 'none');
+    }
+    
+    if (template.preview.status === 'processing') {
+        if (progress) progress.style.display = 'flex';
+        if (progressFill) progressFill.style.width = '50%';
+        if (progressText) progressText.textContent = 'Processing...';
+        if (errorDiv) errorDiv.style.display = 'none';
+        if (actionsDiv) actionsDiv.style.display = 'none';
+        if (thumbsDiv) thumbsDiv.style.display = 'none';
+        startPreviewPolling(template.id);
+    } else if (template.preview.status === 'ready') {
+        if (progress) progress.style.display = 'none';
+        if (errorDiv) errorDiv.style.display = 'none';
+        if (actionsDiv) actionsDiv.style.display = 'none';
+        if (thumbsDiv) {
+            thumbsDiv.style.display = 'grid';
+            const base = template.previewImages && template.previewImages.length ? template.previewImages : 
+                        (template.thumbnailUrl ? [template.thumbnailUrl] : []);
+            // Use public preview URLs if available from preview.pages
+            if (template.preview && template.preview.pages && template.preview.pages.length) {
+                const apiBase = CONFIG.apiBaseUrl.replace('/api', '');
+                thumbsDiv.innerHTML = template.preview.pages.map((page, i) => `
+                    <div class="preview-thumb">
+                        <img src="${apiBase}/api/careers/cv-templates/${template.id}/preview/${i+1}" alt="Page ${i+1}" loading="lazy">
+                        <span class="thumb-page-num">${i+1}</span>
+                    </div>
+                `).join('');
+            } else if (base.length) {
+                thumbsDiv.innerHTML = base.map((url, i) => `
+                    <div class="preview-thumb">
+                        <img src="${escapeHtml(url)}" alt="Preview ${i+1}" loading="lazy">
+                        <span class="thumb-page-num">${i+1}</span>
+                    </div>
+                `).join('');
+            } else {
+                thumbsDiv.style.display = 'none';
+            }
+        }
+        stopPreviewPolling();
+    } else if (template.preview.status === 'failed') {
+        if (progress) progress.style.display = 'none';
+        if (errorDiv) { errorDiv.textContent = template.preview.error || 'Preview generation failed.'; errorDiv.style.display = 'block'; }
+        if (actionsDiv) {
+            actionsDiv.style.display = 'flex';
+            actionsDiv.innerHTML = `
+                <button type="button" class="btn btn-primary btn-sm" id="cvRetryPreviewBtn"><i class="fas fa-redo"></i> Retry Preview</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="cvReuploadBtn"><i class="fas fa-upload"></i> Upload Different File</button>
+            `;
+            document.getElementById('cvRetryPreviewBtn')?.addEventListener('click', () => retryPreview(template.id));
+            document.getElementById('cvReuploadBtn')?.addEventListener('click', () => { clearFileSelection(); });
+        }
+        if (thumbsDiv) thumbsDiv.style.display = 'none';
+        stopPreviewPolling();
+    }
+}
+
+let cvPreviewPollTimer = null;
+
+function startPreviewPolling(templateId) {
+    stopPreviewPolling();
+    cvPreviewPollTimer = setInterval(async () => {
+        try {
+            const response = await fetch(`${CONFIG.apiBaseUrl}/admin/cv-templates/${templateId}/preview-status`, {
+                headers: { 'Authorization': `Bearer ${currentToken}` }
+            });
+            const data = await response.json();
+            if (data.success) {
+                const template = cvTemplates.find(t => t.id === templateId);
+                if (template) {
+                    template.preview = template.preview || {};
+                    template.preview.status = data.status;
+                    template.preview.pageCount = data.pageCount;
+                    template.preview.error = data.error;
+                    template.preview.attempts = data.attempts;
+                    if (data.status === 'ready' || data.status === 'failed') {
+                        stopPreviewPolling();
+                        updatePreviewStatusUI(template);
+                    } else {
+                        const progressFill = document.getElementById('cvProgressFill');
+                        const progressText = document.getElementById('cvProgressText');
+                        if (progressFill) progressFill.style.width = '75%';
+                        if (progressText) progressText.textContent = 'Still processing...';
+                    }
+                }
+            }
+        } catch (e) {
+            console.error('Preview polling error:', e);
+        }
+    }, 2000);
+    
+    // Stop after 120 seconds
+    setTimeout(stopPreviewPolling, 120000);
+}
+
+function stopPreviewPolling() {
+    if (cvPreviewPollTimer) { clearInterval(cvPreviewPollTimer); cvPreviewPollTimer = null; }
+}
+
+async function retryPreview(templateId) {
+    try {
+        const response = await fetch(`${CONFIG.apiBaseUrl}/admin/cv-templates/${templateId}/preview/retry`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${currentToken}` }
+        });
+        const data = await response.json();
+        if (data.success) {
+            const template = cvTemplates.find(t => t.id === templateId);
+            if (template) {
+                template.preview = template.preview || {};
+                template.preview.status = 'processing';
+                template.preview.attempts = data.preview.attempts || (template.preview.attempts || 0) + 1;
+                template.preview.startedAt = new Date();
+                template.preview.error = '';
+                updatePreviewStatusUI(template);
+            }
+        } else {
+            showNotification(data.message || 'Failed to retry preview', 'error');
+        }
+    } catch (error) {
+        console.error('Error retrying preview:', error);
+        showNotification('Failed to retry preview. Please try again.', 'error');
+    }
 }
 
 async function handleCVTemplateSubmit(e) {
@@ -1723,16 +1968,37 @@ async function handleCVTemplateSubmit(e) {
         description: document.getElementById('cvTemplateDescription').value,
         thumbnailUrl: document.getElementById('cvTemplateThumbnail').value,
         templateFileUrl: document.getElementById('cvTemplateFile').value,
+        previewImages: document.getElementById('cvTemplatePreviewImages').value.split('\n').map(s => s.trim()).filter(Boolean),
         featured: document.getElementById('cvTemplateFeatured').checked,
         status: document.getElementById('cvTemplateStatus').value,
         price: priceValue !== '' ? Number(priceValue) : 0
     };
     
+    const fileInput = document.getElementById('cvTemplateFileInput');
+    const hasFile = fileInput && fileInput.files.length > 0;
+    
+    // Validate: if no file and no templateFileUrl, require at least one
+    if (!hasFile && !formData.templateFileUrl && !currentCVTemplateId) {
+        showNotification('Please upload a Word file or provide a template file URL.', 'error');
+        return;
+    }
+    
+    // Validate publish gating
+    if (formData.status === 'Published') {
+        const template = currentCVTemplateId ? cvTemplates.find(t => t.id === currentCVTemplateId) : null;
+        const previewReady = template && template.preview && template.preview.status === 'ready';
+        if (!hasFile && !previewReady) {
+            showNotification('Preview must be ready before publishing. Upload a Word file first.', 'error');
+            return;
+        }
+    }
+    
     try {
         let response;
+        let templateId = currentCVTemplateId;
         
-        if (currentCVTemplateId) {
-            response = await fetch(`${CONFIG.apiBaseUrl}/admin/cv-templates/${currentCVTemplateId}`, {
+        if (templateId) {
+            response = await fetch(`${CONFIG.apiBaseUrl}/admin/cv-templates/${templateId}`, {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json',
@@ -1753,18 +2019,86 @@ async function handleCVTemplateSubmit(e) {
         
         const result = await response.json();
         
-        if (result.success) {
-            closeCVTemplateModal();
-            loadCVTemplates();
-            loadDashboardStats();
-            showNotification('CV Template saved successfully!', 'success');
-        } else {
+        if (!result.success) {
             showNotification(result.message || 'Failed to save CV template', 'error');
+            return;
         }
+        
+        templateId = result.data.id;
+        
+        // If file selected, upload it
+        if (hasFile) {
+            await uploadTemplateFile(templateId, fileInput.files[0]);
+        }
+        
+        closeCVTemplateModal();
+        loadCVTemplates();
+        loadDashboardStats();
+        showNotification('CV Template saved successfully!', 'success');
     } catch (error) {
         console.error('Error saving CV template:', error);
         showNotification('Failed to save CV template. Please try again.', 'error');
     }
+}
+
+async function uploadTemplateFile(templateId, file) {
+    return new Promise((resolve, reject) => {
+        const formData = new FormData();
+        formData.append('file', file);
+        
+        const xhr = new XMLHttpRequest();
+        const progressGroup = document.getElementById('cvPreviewProgress');
+        const progressFill = document.getElementById('cvProgressFill');
+        const progressText = document.getElementById('cvProgressText');
+        const badge = document.getElementById('cvPreviewStatusBadge');
+        const group = document.getElementById('cvPreviewStatusGroup');
+        
+        if (group) group.style.display = 'block';
+        if (progressGroup) progressGroup.style.display = 'flex';
+        if (badge) { badge.textContent = 'Uploading...'; badge.className = 'preview-status-badge processing'; }
+        
+        xhr.upload.addEventListener('progress', (e) => {
+            if (e.lengthComputable) {
+                const percent = Math.round((e.loaded / e.total) * 100);
+                if (progressFill) progressFill.style.width = percent + '%';
+                if (progressText) progressText.textContent = percent + '%';
+            }
+        });
+        
+        xhr.addEventListener('load', async () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                    const data = JSON.parse(xhr.responseText);
+                    if (data.success) {
+                        if (badge) { badge.textContent = 'Processing...'; }
+                        if (progressFill) progressFill.style.width = '50%';
+                        if (progressText) progressText.textContent = 'Processing...';
+                        startPreviewPolling(templateId);
+                        resolve(data);
+                    } else {
+                        showNotification(data.message || 'Upload failed', 'error');
+                        reject(new Error(data.message));
+                    }
+                } catch (e) {
+                    reject(e);
+                }
+            } else {
+                let msg = 'Upload failed';
+                try { const data = JSON.parse(xhr.responseText); msg = data.message || msg; } catch (_) {}
+                showNotification(msg, 'error');
+                reject(new Error(msg));
+            }
+        });
+        
+        xhr.addEventListener('error', () => {
+            showNotification('Upload failed. Please check your connection.', 'error');
+            reject(new Error('Network error'));
+        });
+        
+        xhr.open('POST', `${CONFIG.apiBaseUrl}/admin/cv-templates/${templateId}/file`);
+        xhr.setRequestHeader('Authorization', `Bearer ${currentToken}`);
+        xhr.send(formData);
+    });
 }
 
 function openCVTemplateDeleteModal(templateId) {

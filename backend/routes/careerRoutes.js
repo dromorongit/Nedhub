@@ -13,8 +13,13 @@ const { CVTemplatePurchase } = require('../models/CVTemplatePurchase');
 const { isDBConnected } = require('../services/db');
 const { sendJobApplicationEmail, sendApplicationConfirmation, sanitizeBrevoError } = require('../services/brevoService');
 const hubtelService = require('../services/hubtelService');
+const fs = require('fs');
+const fsp = fs.promises;
+const cvStorage = require('../services/cvStorage');
 
 const router = express.Router();
+
+const TEMPLATE_ID_RE = /^[a-f0-9]{24}$/i;
 
 const cvDownloadsDisabled = process.env.NODE_ENV === 'production' && !process.env.CV_DOWNLOAD_SECRET;
 if (cvDownloadsDisabled) {
@@ -71,13 +76,21 @@ function formatJobPublic(job) {
 }
 
 // Format CV template for public API response
-function formatCVTemplate(template) {
+function formatCVTemplate(template, req) {
+    const base = process.env.API_PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
+    const preview = template.preview || {};
+    let previewImages = [];
+    if (preview.status === 'ready' && Array.isArray(preview.pages) && preview.pages.length) {
+        previewImages = preview.pages.map((_, i) => `${base}/api/careers/cv-templates/${template._id}/preview/${i + 1}`);
+    }
+    const thumbnailUrl = template.thumbnailUrl || (previewImages.length ? previewImages[0] : '');
     return {
         id: template._id,
         name: template.name || 'Untitled Template',
         category: template.category || 'Professional',
         description: template.description || '',
-        thumbnailUrl: template.thumbnailUrl || '',
+        thumbnailUrl,
+        previewImages: previewImages.length ? previewImages : (template.thumbnailUrl ? [template.thumbnailUrl] : []),
         price: template.price || 0,
         isPremium: (template.price || 0) > 0,
         featured: template.featured || false,
@@ -457,7 +470,7 @@ router.get('/careers/cv-templates', async (req, res) => {
         const templates = await CVTemplate.find({ status: 'Published' })
             .sort({ featured: -1, createdAt: -1 });
         
-        const formattedTemplates = templates.map(formatCVTemplate);
+        const formattedTemplates = templates.map((template) => formatCVTemplate(template, req));
         
         res.json({
             success: true,
@@ -470,6 +483,63 @@ router.get('/careers/cv-templates', async (req, res) => {
             success: false,
             message: 'Failed to fetch CV templates'
         });
+    }
+});
+
+const cvPreviewLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 120,
+    message: { success: false, message: 'Too many requests, please try again later.' },
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
+/**
+  * @route GET /api/careers/cv-templates/:id/preview/:page
+  * @desc Serve a watermarked WebP preview page image for a published template
+  * @access Public
+  */
+router.get('/careers/cv-templates/:id/preview/:page', cvPreviewLimiter, async (req, res) => {
+    try {
+        if (!isDBConnected()) {
+            return res.status(503).json({
+                success: false,
+                message: 'Service temporarily unavailable'
+            });
+        }
+        const { id, page } = req.params;
+        if (!TEMPLATE_ID_RE.test(id)) {
+            return res.status(404).json({ success: false, message: 'Not found.' });
+        }
+        const pageNum = parseInt(page, 10);
+        if (!pageNum || pageNum < 1) {
+            return res.status(404).json({ success: false, message: 'Not found.' });
+        }
+        const template = await CVTemplate.findById(id);
+        if (!template || template.status !== 'Published') {
+            return res.status(404).json({ success: false, message: 'Not found.' });
+        }
+        const preview = template.preview || {};
+        if (preview.status !== 'ready' || !Array.isArray(preview.pages) || !preview.pages[pageNum - 1]) {
+            return res.status(404).json({ success: false, message: 'Not found.' });
+        }
+        const filePath = cvStorage.previewPath(template._id.toString(), preview.pages[pageNum - 1].key);
+        try {
+            await fsp.access(filePath);
+        } catch (_) {
+            return res.status(404).json({ success: false, message: 'Not found.' });
+        }
+        res.setHeader('Content-Type', 'image/webp');
+        res.setHeader('Content-Disposition', 'inline');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.sendFile(filePath);
+    } catch (error) {
+        console.error('[CareerRoutes] Error serving CV template preview:', error);
+        if (!res.headersSent) {
+            res.status(500).json({ success: false, message: 'Failed to serve preview.' });
+        }
     }
 });
 

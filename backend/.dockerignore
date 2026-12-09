@@ -1,0 +1,14 @@
+node_modules
+storage
+.env
+.env.local
+.env.*.local
+tests
+.git
+coverage
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.cache
+*.tgz

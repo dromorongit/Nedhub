@@ -6,6 +6,9 @@
 # Node.js dependencies
 node_modules/
 
+# CV template storage (originals, previews, tmp)
+storage/
+
 # Logs
 logs/
 *.log

@@ -103,7 +103,7 @@ document.addEventListener('DOMContentLoaded', function() {
             const badgeText = template.isFree ? 'FREE' : 'Premium';
             const btnClass = template.isFree ? 'download-free-btn' : 'buy-btn';
             const btnIcon = template.isFree ? 'fa-download' : 'fa-shopping-cart';
-            const btnText = template.isFree ? 'Download Free' : `Buy Now - ₵${template.price}`;
+            const btnText = template.isFree ? 'Download Word file' : `Buy Now - ₵${template.price}`;
             return `
                 <div class="cv-template-card scroll-animate" data-category="${template.category?.toLowerCase() || 'other'}" data-price="${template.isFree ? 'free' : 'paid'}" data-id="${template.id}">
                     <div class="template-preview">

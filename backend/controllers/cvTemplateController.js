@@ -4,11 +4,16 @@ const { CVDownloadToken, createDownloadToken, verifyAndUseToken } = require('../
 const axios = require('axios');
 const config = require('../config');
 const crypto = require('crypto');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
 const dns = require('dns').promises;
 const net = require('net');
 const { ActivityLog, ACTIVITY_ACTIONS } = require('../models/ActivityLog');
 const { logActivity } = require('../middlewares/auth');
 const { isDBConnected } = require('../services/db');
+const cvStorage = require('../services/cvStorage');
+const { generatePreview, PreviewError } = require('../services/cvPreviewService');
 const hubtelService = require('../services/hubtelService');
 
 const CV_TEMPLATE_CREATED = ACTIVITY_ACTIONS[26];
@@ -16,6 +21,22 @@ const CV_TEMPLATE_UPDATED = ACTIVITY_ACTIONS[27];
 const CV_TEMPLATE_ARCHIVED = ACTIVITY_ACTIONS[28];
 const CV_TEMPLATE_RESTORED = ACTIVITY_ACTIONS[29];
 const CV_TEMPLATE_DOWNLOADED = ACTIVITY_ACTIONS[30];
+
+const TEMPLATE_ID_RE = /^[a-f0-9]{24}$/i;
+
+function sanitizeFileName(name) {
+    return String(name || '').replace(/[\/\\<>:"|?*\x00-\x1f]/g, '_').slice(0, 150);
+}
+
+async function clearPreviewDir(templateId) {
+    const dir = cvStorage.previewDir(templateId);
+    try {
+        const files = await fsp.readdir(dir);
+        await Promise.all(files.map((f) => fsp.unlink(path.join(dir, f))));
+    } catch (err) {
+        if (err.code !== 'ENOENT') throw err;
+    }
+}
 
 async function isPrivateAddress(ip) {
     if (net.isIP(ip) === 4) {
@@ -110,14 +131,21 @@ async function fetchSafeStream(startUrl) {
     throw new Error('Too many redirects');
 }
 
-async function validateTemplateFileUrl(url) {
-    if (!url) return null;
-    try {
-        await validateRemoteUrl(url);
-    } catch (e) {
-        return e.message || 'Invalid template file URL';
+async function validatePreviewImages(input) {
+    if (input === undefined || input === null) return { value: [], error: null };
+    if (!Array.isArray(input)) return { value: null, error: 'previewImages must be an array.' };
+    const cleaned = [];
+    for (const entry of input) {
+        if (typeof entry !== 'string') return { value: null, error: 'Each preview image URL must be a string.' };
+        const trimmed = entry.trim();
+        if (!trimmed) continue;
+        if (!trimmed.toLowerCase().startsWith('https://')) return { value: null, error: 'Preview image URLs must use https.' };
+        const urlError = await validateTemplateFileUrl(trimmed);
+        if (urlError) return { value: null, error: urlError };
+        cleaned.push(trimmed);
+        if (cleaned.length > 5) return { value: null, error: 'At most 5 preview images are allowed.' };
     }
-    return null;
+    return { value: cleaned, error: null };
 }
 
 async function formatCVTemplate(template) {
@@ -127,6 +155,7 @@ async function formatCVTemplate(template) {
         category: template.category,
         description: template.description,
         thumbnailUrl: template.thumbnailUrl,
+        previewImages: Array.isArray(template.previewImages) ? template.previewImages : [],
         templateFileUrl: template.templateFileUrl,
         price: template.price || 0,
         isPremium: template.price > 0,
@@ -167,7 +196,7 @@ module.exports = {
 
     async createCVTemplate(req, res) {
         try {
-            const { name, category, description, thumbnailUrl, templateFileUrl, featured, status, price } = req.body;
+            const { name, category, description, thumbnailUrl, templateFileUrl, featured, status, price, previewImages } = req.body;
             
             if (!name || !category) {
                 return res.status(400).json({
@@ -198,12 +227,19 @@ module.exports = {
                 }
             }
             
+            const previewValidation = await validatePreviewImages(previewImages);
+            if (previewValidation.error) {
+                return res.status(400).json({ success: false, message: previewValidation.error });
+            }
+            const safePreviewImages = previewValidation.value;
+            
             const template = await CVTemplate.create({
                 name: String(name).trim(),
                 category,
                 description: description ? String(description).trim() : '',
                 thumbnailUrl: thumbnailUrl ? String(thumbnailUrl).trim() : '',
                 templateFileUrl: templateFileUrl ? String(templateFileUrl).trim() : '',
+                previewImages: safePreviewImages,
                 featured: Boolean(featured),
                 status: status || 'Draft',
                 price: parsedPrice,
@@ -225,6 +261,9 @@ module.exports = {
             });
         } catch (error) {
             console.error('[CVTemplateController] Error creating template:', error);
+            if (error.name === 'ValidationError') {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             res.status(500).json({
                 success: false,
                 message: 'Failed to create CV template.'
@@ -271,6 +310,13 @@ module.exports = {
                 }
                 template.templateFileUrl = String(updates.templateFileUrl).trim();
             }
+            if (updates.previewImages !== undefined) {
+                const previewValidation = await validatePreviewImages(updates.previewImages);
+                if (previewValidation.error) {
+                    return res.status(400).json({ success: false, message: previewValidation.error });
+                }
+                template.previewImages = previewValidation.value;
+            }
             if (updates.featured !== undefined) {
                 template.featured = Boolean(updates.featured);
             }
@@ -309,6 +355,9 @@ module.exports = {
             });
         } catch (error) {
             console.error('[CVTemplateController] Error updating template:', error);
+            if (error.name === 'ValidationError') {
+                return res.status(400).json({ success: false, message: error.message });
+            }
             res.status(500).json({
                 success: false,
                 message: 'Failed to update CV template.'
@@ -383,6 +432,242 @@ module.exports = {
             res.status(500).json({
                 success: false,
                 message: 'Failed to restore CV template.'
+            });
+        }
+    },
+
+    async uploadCVTemplateFile(req, res) {
+        try {
+            const { id } = req.params;
+            if (!TEMPLATE_ID_RE.test(id)) {
+                return res.status(400).json({ success: false, message: 'Invalid template id.' });
+            }
+            const template = await CVTemplate.findById(id);
+            if (!template) {
+                return res.status(404).json({ success: false, message: 'CV Template not found.' });
+            }
+            if (!req.file) {
+                return res.status(400).json({ success: false, message: 'No file uploaded.' });
+            }
+
+            const tmpFile = req.file.path;
+            const originalName = sanitizeFileName(req.file.originalname);
+            const size = req.file.size;
+
+            template.preview = template.preview || {};
+            template.preview.status = 'processing';
+            template.preview.attempts = (template.preview.attempts || 0) + 1;
+            template.preview.startedAt = new Date();
+            template.preview.error = '';
+            await template.save();
+
+            if (req.admin?.adminId) {
+                await logActivity(req.admin.adminId, CV_TEMPLATE_UPDATED, 'cvtemplate', template._id.toString(), {
+                    name: template.name,
+                    action: 'upload_file'
+                });
+            }
+
+            res.status(202).json({ success: true, preview: { status: 'processing' } });
+        } catch (error) {
+            console.error('[CVTemplateController] Error accepting template file:', error);
+            if (error.name === 'ValidationError') {
+                return res.status(400).json({ success: false, message: error.message });
+            }
+            return res.status(500).json({ success: false, message: 'Failed to accept template file.' });
+        }
+
+        (async () => {
+            const template = await CVTemplate.findById(req.params.id);
+            if (!template) {
+                await cvStorage.removeFileQuiet(req.file.path).catch(() => {});
+                return;
+            }
+            try {
+                const result = await generatePreview({
+                    docxPath: req.file.path,
+                    workRoot: cvStorage.tmpDir(),
+                    outDir: cvStorage.previewDir(template._id.toString())
+                });
+
+                const storageKey = crypto.randomBytes(16).toString('hex') + '.docx';
+                const dest = cvStorage.originalPath(storageKey);
+                await fsp.copyFile(req.file.path, dest);
+                await cvStorage.removeFileQuiet(req.file.path);
+
+                if (template.originalFile && template.originalFile.storageKey) {
+                    await cvStorage.removeFileQuiet(cvStorage.originalPath(template.originalFile.storageKey)).catch(() => {});
+                }
+                await clearPreviewDir(template._id.toString());
+
+                template.originalFile = {
+                    storageKey,
+                    originalName: sanitizeFileName(req.file.originalname),
+                    size: req.file.size,
+                    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    sha256: result.sha256
+                };
+                template.preview.status = 'ready';
+                template.preview.pages = result.pages;
+                template.preview.pageCount = result.pageCount;
+                template.preview.error = '';
+                template.preview.generatedAt = new Date();
+                await template.save();
+
+                if (req.admin?.adminId) {
+                    await logActivity(req.admin.adminId, CV_TEMPLATE_UPDATED, 'cvtemplate', template._id.toString(), {
+                        name: template.name,
+                        action: 'preview_ready',
+                        pages: result.pageCount
+                    });
+                }
+            } catch (err) {
+                console.error('[CVTemplateController] Preview generation failed:', err);
+                await cvStorage.removeFileQuiet(req.file.path).catch(() => {});
+                await clearPreviewDir(template._id.toString()).catch(() => {});
+                try {
+                    const t = await CVTemplate.findById(template._id);
+                    if (t) {
+                        t.preview = t.preview || {};
+                        t.preview.status = 'failed';
+                        t.preview.error = err instanceof PreviewError ? err.message : 'Preview generation failed. Please retry.';
+                        t.preview.generatedAt = new Date();
+                        await t.save();
+                    }
+                } catch (saveErr) {
+                    console.error('[CVTemplateController] Failed to save failed preview state:', saveErr.message);
+                }
+            }
+        })();
+    },
+
+    async getPreviewStatus(req, res) {
+        try {
+            const { id } = req.params;
+            if (!TEMPLATE_ID_RE.test(id)) {
+                return res.status(400).json({ success: false, message: 'Invalid template id.' });
+            }
+            const template = await CVTemplate.findById(id);
+            if (!template) {
+                return res.status(404).json({ success: false, message: 'CV Template not found.' });
+            }
+            const preview = template.preview || {};
+            return res.json({
+                success: true,
+                status: preview.status || 'none',
+                pageCount: preview.pageCount || 0,
+                error: preview.error || '',
+                attempts: preview.attempts || 0
+            });
+        } catch (error) {
+            console.error('[CVTemplateController] Error fetching preview status:', error);
+            return res.status(500).json({ success: false, message: 'Failed to fetch preview status.' });
+        }
+    },
+
+    async retryPreview(req, res) {
+        try {
+            const { id } = req.params;
+            if (!TEMPLATE_ID_RE.test(id)) {
+                return res.status(400).json({ success: false, message: 'Invalid template id.' });
+            }
+            const template = await CVTemplate.findById(id);
+            if (!template) {
+                return res.status(404).json({ success: false, message: 'CV Template not found.' });
+            }
+            if (!template.originalFile || !template.originalFile.storageKey) {
+                return res.status(400).json({ success: false, message: 'Please upload the Word file again.' });
+            }
+            if (template.preview.status !== 'failed' && template.preview.status !== 'ready') {
+                return res.status(400).json({ success: false, message: 'Preview can only be retried after a failure.' });
+            }
+
+            template.preview = template.preview || {};
+            template.preview.status = 'processing';
+            template.preview.attempts = (template.preview.attempts || 0) + 1;
+            template.preview.startedAt = new Date();
+            template.preview.error = '';
+            await template.save();
+
+            res.status(202).json({ success: true, preview: { status: 'processing' } });
+        } catch (error) {
+            console.error('[CVTemplateController] Error retrying preview:', error);
+            return res.status(500).json({ success: false, message: 'Failed to retry preview.' });
+        }
+
+        (async () => {
+            const template = await CVTemplate.findById(req.params.id);
+            if (!template) return;
+            try {
+                const result = await generatePreview({
+                    docxPath: cvStorage.originalPath(template.originalFile.storageKey),
+                    workRoot: cvStorage.tmpDir(),
+                    outDir: cvStorage.previewDir(template._id.toString())
+                });
+
+                await clearPreviewDir(template._id.toString());
+
+                template.preview.status = 'ready';
+                template.preview.pages = result.pages;
+                template.preview.pageCount = result.pageCount;
+                template.preview.error = '';
+                template.preview.generatedAt = new Date();
+                await template.save();
+            } catch (err) {
+                console.error('[CVTemplateController] Preview retry failed:', err);
+                await clearPreviewDir(template._id.toString()).catch(() => {});
+                try {
+                    const t = await CVTemplate.findById(template._id);
+                    if (t) {
+                        t.preview = t.preview || {};
+                        t.preview.status = 'failed';
+                        t.preview.error = err instanceof PreviewError ? err.message : 'Preview generation failed. Please retry.';
+                        t.preview.generatedAt = new Date();
+                        await t.save();
+                    }
+                } catch (saveErr) {
+                    console.error('[CVTemplateController] Failed to save failed preview state:', saveErr.message);
+                }
+            }
+        })();
+    },
+
+    async deleteCVTemplate(req, res) {
+        try {
+            const { id } = req.params;
+            
+            const template = await CVTemplate.findById(id);
+            
+            if (!template) {
+                return res.status(404).json({
+                    success: false,
+                    message: 'CV Template not found.'
+                });
+            }
+            
+            template.status = 'Archived';
+            await template.save();
+            
+            if (template.originalFile && template.originalFile.storageKey) {
+                await cvStorage.removeFileQuiet(cvStorage.originalPath(template.originalFile.storageKey)).catch(() => {});
+            }
+            await cvStorage.removeDirQuiet(cvStorage.previewDir(template._id.toString())).catch(() => {});
+            
+            if (req.admin?.adminId) {
+                await logActivity(req.admin.adminId, CV_TEMPLATE_ARCHIVED, 'cvtemplate', template._id.toString(), {
+                    name: template.name
+                });
+            }
+            
+            res.json({
+                success: true,
+                message: 'CV Template archived successfully.'
+            });
+        } catch (error) {
+            console.error('[CVTemplateController] Error archiving template:', error);
+            res.status(500).json({
+                success: false,
+                message: 'Failed to archive CV template.'
             });
         }
     },
@@ -874,7 +1159,7 @@ module.exports = {
                 return res.status(403).json({ success: false, message: 'Invalid or expired download link.' });
             }
             const template = await CVTemplate.findById(verified.payload.t);
-            if (!template || template.status !== 'Published' || !template.templateFileUrl) {
+            if (!template || template.status !== 'Published' || (!template.templateFileUrl && !template.originalFile?.storageKey)) {
                 return res.status(404).json({ success: false, message: 'Template not found.' });
             }
             if (verified.payload.p) {
@@ -886,6 +1171,25 @@ module.exports = {
             }
             template.downloadCount += 1;
             await template.save();
+
+            if (template.originalFile && template.originalFile.storageKey) {
+                const filePath = cvStorage.originalPath(template.originalFile.storageKey);
+                const filename = (template.name || 'template').replace(/[^a-z0-9-_ ]/gi, '_') + '.docx';
+                res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+                res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+                res.setHeader('X-Content-Type-Options', 'nosniff');
+                const stream = fs.createReadStream(filePath);
+                stream.on('error', (err) => {
+                    console.error('[CVTemplateController] Error streaming template file:', err.message);
+                    if (!res.headersSent) {
+                        return res.status(err.code === 'ENOENT' ? 404 : 500).json({ success: false, message: 'Failed to download template.' });
+                    }
+                    res.end();
+                });
+                stream.pipe(res);
+                return;
+            }
+
             const response = await fetchSafeStream(template.templateFileUrl);
             const filename = (template.name || 'template').replace(/[^a-z0-9-_ ]/gi, '_') + '_CV_Template';
             res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
