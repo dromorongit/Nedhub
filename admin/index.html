@@ -771,9 +771,34 @@
                     </div>
                     
                     <div class="form-group">
-                        <label for="cvTemplateThumbnail">Thumbnail URL</label>
-                        <input type="url" id="cvTemplateThumbnail" name="thumbnailUrl" placeholder="https://... (optional, leave empty to use first preview page)">
-                        <small class="field-helper">Leave empty to use the first generated preview page as thumbnail.</small>
+                        <label>Thumbnail Image</label>
+                        <div class="file-upload-zone" id="cvThumbnailUploadZone">
+                            <input type="file" id="cvThumbnailFileInput" name="cvThumbnailFile" accept="image/jpeg,image/png,image/webp" style="display: none;">
+                            <div class="file-upload-content" id="cvThumbnailUploadContent">
+                                <i class="fas fa-cloud-upload-alt"></i>
+                                <p>Drag &amp; drop an image here, or click to browse</p>
+                                <small>Max 2 MB. JPG, PNG, or WebP accepted.</small>
+                            </div>
+                            <div class="file-upload-selected" id="cvThumbnailSelected" style="display: none;">
+                                <div class="thumbnail-preview-wrapper">
+                                    <img id="cvThumbnailPreview" src="" alt="Thumbnail preview" style="max-width: 120px; max-height: 150px; border-radius: var(--radius-md);">
+                                    <button type="button" class="btn btn-sm btn-danger" id="cvThumbnailRemove" title="Remove thumbnail"><i class="fas fa-times"></i></button>
+                                </div>
+                                <span id="cvThumbnailName"></span>
+                                <span id="cvThumbnailSize" class="file-size"></span>
+                            </div>
+                            <div class="file-upload-error" id="cvThumbnailError" style="display: none;"></div>
+                        </div>
+                        <div class="legacy-url-section">
+                            <details>
+                                <summary>Use an image URL instead</summary>
+                                <div class="form-group" style="margin-top: 8px;">
+                                    <label for="cvTemplateThumbnail">Image URL (https only)</label>
+                                    <input type="url" id="cvTemplateThumbnail" name="thumbnailUrl" placeholder="https://...">
+                                    <small class="field-helper">Paste a direct image URL (must use https). Leave empty to use the first generated preview page as thumbnail.</small>
+                                </div>
+                            </details>
+                        </div>
                     </div>
                     
                     <div class="form-group" id="cvTemplateFileUploadGroup">

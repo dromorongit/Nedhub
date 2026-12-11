@@ -49,6 +49,29 @@ function cvUploadErrorHandler(err, req, res, next) {
     next();
 }
 
+// ==================== CV TEMPLATE THUMBNAIL UPLOAD (multer) ====================
+
+const thumbnailUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+        fileSize: 2 * 1024 * 1024,
+        files: 1
+    }
+});
+
+function thumbnailUploadErrorHandler(err, req, res, next) {
+    if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ success: false, message: 'Image is too large (max 2 MB).' });
+        }
+        return res.status(400).json({ success: false, message: err.message || 'Upload error.' });
+    }
+    if (err) {
+        return res.status(400).json({ success: false, message: err.message || 'Upload error.' });
+    }
+    next();
+}
+
 // ==================== REGISTRATION ROUTE ====================
 
 /**
@@ -603,7 +626,22 @@ router.post('/admin/cv-templates/:id/preview/retry', requireAdminAuth, (req, res
 });
 
 /**
-  * @route GET /api/admin/cv-templates/stats
+ * @route POST /api/admin/cv-templates/:id/thumbnail
+ * @desc Upload a thumbnail image for a CV template
+ * @access Private (Owner, Admin)
+ */
+router.post('/admin/cv-templates/:id/thumbnail', requireAdminAuth, (req, res, next) => {
+    if (!['owner', 'admin'].includes(req.admin.role)) {
+        return res.status(403).json({
+            success: false,
+            message: 'Access denied. Only owners and admins can upload CV template thumbnails.'
+        });
+    }
+    next();
+}, thumbnailUpload.single('thumbnail'), cvTemplateController.uploadThumbnail, thumbnailUploadErrorHandler);
+
+/**
+ * @route GET /api/admin/cv-templates/stats
   * @desc Get CV template statistics
   * @access Private (Owner, Admin)
   */

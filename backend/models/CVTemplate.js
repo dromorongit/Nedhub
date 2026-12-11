@@ -34,6 +34,10 @@ const cvTemplateSchema = new mongoose.Schema({
         trim: true,
         required: function () { return !this.originalFile || !this.originalFile.storageKey; }
     },
+    thumbnailPublicId: {
+        type: String,
+        trim: true
+    },
     templateFileUrl: {
         type: String,
         trim: true

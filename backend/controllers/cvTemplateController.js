@@ -15,6 +15,8 @@ const { isDBConnected } = require('../services/db');
 const cvStorage = require('../services/cvStorage');
 const { generatePreview, PreviewError } = require('../services/cvPreviewService');
 const hubtelService = require('../services/hubtelService');
+const cloudinaryService = require('../services/cloudinaryService');
+const sharp = require('sharp');
 
 const CV_TEMPLATE_CREATED = ACTIVITY_ACTIONS[26];
 const CV_TEMPLATE_UPDATED = ACTIVITY_ACTIONS[27];
@@ -301,7 +303,12 @@ module.exports = {
                 template.description = String(updates.description).trim();
             }
             if (updates.thumbnailUrl !== undefined) {
-                template.thumbnailUrl = String(updates.thumbnailUrl).trim();
+                const newUrl = String(updates.thumbnailUrl).trim();
+                if (newUrl !== template.thumbnailUrl && template.thumbnailPublicId) {
+                    await cloudinaryService.deleteImage(template.thumbnailPublicId).catch(() => {});
+                    template.thumbnailPublicId = undefined;
+                }
+                template.thumbnailUrl = newUrl;
             }
             if (updates.templateFileUrl !== undefined) {
                 const urlError = await validateTemplateFileUrl(updates.templateFileUrl);
@@ -632,6 +639,76 @@ module.exports = {
         })();
     },
 
+    async uploadThumbnail(req, res) {
+        try {
+            const { id } = req.params;
+            if (!TEMPLATE_ID_RE.test(id)) {
+                return res.status(400).json({ success: false, message: 'Invalid template id.' });
+            }
+            const template = await CVTemplate.findById(id);
+            if (!template) {
+                return res.status(404).json({ success: false, message: 'CV Template not found.' });
+            }
+            if (!req.file) {
+                return res.status(400).json({ success: false, message: 'No image uploaded.' });
+            }
+
+            if (!cloudinaryService.isEnabled()) {
+                return res.status(503).json({
+                    success: false,
+                    message: 'Image storage is not configured. Paste an image URL instead.'
+                });
+            }
+
+            let metadata;
+            try {
+                metadata = await sharp(req.file.buffer).metadata();
+            } catch (err) {
+                return res.status(400).json({ success: false, message: 'Invalid image file.' });
+            }
+
+            const allowedFormats = ['jpeg', 'png', 'webp'];
+            if (!allowedFormats.includes(metadata.format)) {
+                return res.status(400).json({ success: false, message: 'Unsupported image format. Use JPEG, PNG, or WebP.' });
+            }
+            if (metadata.width > 8000 || metadata.height > 8000) {
+                return res.status(400).json({ success: false, message: 'Image dimensions too large (max 8000x8000).' });
+            }
+
+            const processedBuffer = await sharp(req.file.buffer)
+                .rotate()
+                .resize({ width: 800, height: 1000, fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: 80 })
+                .toBuffer();
+
+            const { url, publicId } = await cloudinaryService.uploadThumbnailBuffer(processedBuffer, id);
+
+            const oldPublicId = template.thumbnailPublicId;
+            template.thumbnailUrl = url;
+            template.thumbnailPublicId = publicId;
+            await template.save();
+
+            if (oldPublicId) {
+                await cloudinaryService.deleteImage(oldPublicId).catch(() => {});
+            }
+
+            if (req.admin?.adminId) {
+                await logActivity(req.admin.adminId, CV_TEMPLATE_UPDATED, 'cvtemplate', template._id.toString(), {
+                    name: template.name,
+                    action: 'thumbnail_upload'
+                });
+            }
+
+            res.json({ success: true, thumbnailUrl: url });
+        } catch (error) {
+            console.error('[CVTemplateController] Error uploading thumbnail:', error);
+            if (error.name === 'ValidationError') {
+                return res.status(400).json({ success: false, message: error.message });
+            }
+            res.status(500).json({ success: false, message: 'Failed to upload thumbnail.' });
+        }
+    },
+
     async deleteCVTemplate(req, res) {
         try {
             const { id } = req.params;
@@ -647,6 +724,10 @@ module.exports = {
             
             template.status = 'Archived';
             await template.save();
+            
+            if (template.thumbnailPublicId) {
+                await cloudinaryService.deleteImage(template.thumbnailPublicId).catch(() => {});
+            }
             
             if (template.originalFile && template.originalFile.storageKey) {
                 await cvStorage.removeFileQuiet(cvStorage.originalPath(template.originalFile.storageKey)).catch(() => {});

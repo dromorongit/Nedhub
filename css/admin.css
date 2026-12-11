@@ -1252,3 +1252,51 @@
     padding: var(--space-xs) var(--space-sm);
     font-size: var(--font-size-xs);
 }
+
+/* ==================== Thumbnail Upload Styles ==================== */
+
+.thumbnail-preview-wrapper {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.thumbnail-preview-wrapper .btn {
+    position: absolute;
+    top: -8px;
+    right: -8px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: var(--shadow-md);
+    background: #ef4444;
+    color: white;
+    border: 2px solid white;
+}
+
+.thumbnail-preview-wrapper .btn:hover {
+    background: #dc2626;
+}
+
+.thumbnail-preview-wrapper i {
+    font-size: 10px;
+}
+
+.notification-warning {
+    border-left-color: #f59e0b;
+}
+
+@media (max-width: 768px) {
+    .file-upload-selected {
+        flex-wrap: wrap;
+    }
+    .thumbnail-preview-wrapper {
+        order: -1;
+        margin-bottom: var(--space-sm);
+    }
+}

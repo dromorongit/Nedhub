@@ -168,6 +168,21 @@ function initDashboard() {
         cvFileRemove.addEventListener('click', (e) => { e.stopPropagation(); clearFileSelection(); });
     }
 
+    // Thumbnail upload zone
+    const cvThumbnailUploadZone = document.getElementById('cvThumbnailUploadZone');
+    const cvThumbnailFileInput = document.getElementById('cvThumbnailFileInput');
+    const cvThumbnailRemove = document.getElementById('cvThumbnailRemove');
+    if (cvThumbnailUploadZone && cvThumbnailFileInput) {
+        cvThumbnailUploadZone.addEventListener('click', () => cvThumbnailFileInput.click());
+        cvThumbnailUploadZone.addEventListener('dragover', (e) => { e.preventDefault(); cvThumbnailUploadZone.classList.add('drag-over'); });
+        cvThumbnailUploadZone.addEventListener('dragleave', () => cvThumbnailUploadZone.classList.remove('drag-over'));
+        cvThumbnailUploadZone.addEventListener('drop', (e) => { e.preventDefault(); cvThumbnailUploadZone.classList.remove('drag-over'); if (e.dataTransfer.files.length) handleThumbnailSelect(e.dataTransfer.files[0]); });
+        cvThumbnailFileInput.addEventListener('change', (e) => { if (e.target.files.length) handleThumbnailSelect(e.target.files[0]); });
+    }
+    if (cvThumbnailRemove) {
+        cvThumbnailRemove.addEventListener('click', (e) => { e.stopPropagation(); clearThumbnailSelection(); });
+    }
+
     // Status change handler for publish gating
     const cvTemplateStatus = document.getElementById('cvTemplateStatus');
     if (cvTemplateStatus) {
@@ -1715,6 +1730,7 @@ function openCVTemplateModal() {
     document.getElementById('cvTemplateModalTitle').textContent = 'Add CV Template';
     document.getElementById('cvTemplateForm').reset();
     clearFileSelection();
+    clearThumbnailSelection();
     document.getElementById('cvTemplateStatus').value = 'Draft';
     document.getElementById('cvTemplateCategory').value = '';
     document.getElementById('cvPreviewStatusGroup').style.display = 'none';
@@ -1773,6 +1789,51 @@ function formatFileSize(bytes) {
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+function handleThumbnailSelect(file) {
+    const cvThumbnailError = document.getElementById('cvThumbnailError');
+    const cvThumbnailSelected = document.getElementById('cvThumbnailSelected');
+    const cvThumbnailUploadContent = document.getElementById('cvThumbnailUploadContent');
+    const cvThumbnailName = document.getElementById('cvThumbnailName');
+    const cvThumbnailSize = document.getElementById('cvThumbnailSize');
+    const cvThumbnailPreview = document.getElementById('cvThumbnailPreview');
+    const cvTemplateThumbnail = document.getElementById('cvTemplateThumbnail');
+    
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+        if (cvThumbnailError) { cvThumbnailError.textContent = 'Unsupported image format. Use JPEG, PNG, or WebP.'; cvThumbnailError.style.display = 'block'; }
+        return;
+    }
+    const maxSize = 2 * 1024 * 1024;
+    if (file.size > maxSize) {
+        if (cvThumbnailError) { cvThumbnailError.textContent = 'Image is too large (max 2 MB).'; cvThumbnailError.style.display = 'block'; }
+        return;
+    }
+    
+    if (cvThumbnailError) { cvThumbnailError.style.display = 'none'; cvThumbnailError.textContent = ''; }
+    if (cvThumbnailName) cvThumbnailName.textContent = escapeHtml(file.name);
+    if (cvThumbnailSize) cvThumbnailSize.textContent = formatFileSize(file.size);
+    if (cvThumbnailPreview) {
+        cvThumbnailPreview.src = URL.createObjectURL(file);
+        cvThumbnailPreview.onload = () => URL.revokeObjectURL(cvThumbnailPreview.src);
+    }
+    if (cvThumbnailSelected) cvThumbnailSelected.style.display = 'flex';
+    if (cvThumbnailUploadContent) cvThumbnailUploadContent.style.display = 'none';
+    if (cvTemplateThumbnail) cvTemplateThumbnail.value = '';
+}
+
+function clearThumbnailSelection() {
+    const cvThumbnailFileInput = document.getElementById('cvThumbnailFileInput');
+    const cvThumbnailSelected = document.getElementById('cvThumbnailSelected');
+    const cvThumbnailUploadContent = document.getElementById('cvThumbnailUploadContent');
+    const cvThumbnailError = document.getElementById('cvThumbnailError');
+    const cvThumbnailPreview = document.getElementById('cvThumbnailPreview');
+    if (cvThumbnailFileInput) cvThumbnailFileInput.value = '';
+    if (cvThumbnailSelected) cvThumbnailSelected.style.display = 'none';
+    if (cvThumbnailUploadContent) cvThumbnailUploadContent.style.display = 'flex';
+    if (cvThumbnailError) { cvThumbnailError.style.display = 'none'; cvThumbnailError.textContent = ''; }
+    if (cvThumbnailPreview) cvThumbnailPreview.src = '';
+}
+
 function updatePublishHelper() {
     const status = document.getElementById('cvTemplateStatus').value;
     const helper = document.getElementById('cvStatusHelper');
@@ -1806,6 +1867,20 @@ function editCVTemplate(templateId) {
     document.getElementById('cvTemplateStatus').value = template.status || 'Draft';
     
     clearFileSelection();
+    clearThumbnailSelection();
+    if (template.thumbnailUrl) {
+        const cvThumbnailPreview = document.getElementById('cvThumbnailPreview');
+        const cvThumbnailSelected = document.getElementById('cvThumbnailSelected');
+        const cvThumbnailUploadContent = document.getElementById('cvThumbnailUploadContent');
+        const cvThumbnailName = document.getElementById('cvThumbnailName');
+        if (cvThumbnailPreview) {
+            cvThumbnailPreview.src = template.thumbnailUrl;
+            cvThumbnailPreview.onload = () => URL.revokeObjectURL(cvThumbnailPreview.src);
+        }
+        if (cvThumbnailName) cvThumbnailName.textContent = 'Current thumbnail';
+        if (cvThumbnailSelected) cvThumbnailSelected.style.display = 'flex';
+        if (cvThumbnailUploadContent) cvThumbnailUploadContent.style.display = 'none';
+    }
     updatePreviewStatusUI(template);
     updatePublishHelper();
     
@@ -1977,6 +2052,9 @@ async function handleCVTemplateSubmit(e) {
     const fileInput = document.getElementById('cvTemplateFileInput');
     const hasFile = fileInput && fileInput.files.length > 0;
     
+    const thumbnailInput = document.getElementById('cvThumbnailFileInput');
+    const hasThumbnail = thumbnailInput && thumbnailInput.files.length > 0;
+    
     // Validate: if no file and no templateFileUrl, require at least one
     if (!hasFile && !formData.templateFileUrl && !currentCVTemplateId) {
         showNotification('Please upload a Word file or provide a template file URL.', 'error');
@@ -2029,6 +2107,11 @@ async function handleCVTemplateSubmit(e) {
         // If file selected, upload it
         if (hasFile) {
             await uploadTemplateFile(templateId, fileInput.files[0]);
+        }
+        
+        // If thumbnail selected, upload it (non-blocking, show warning on failure)
+        if (hasThumbnail) {
+            await uploadThumbnail(templateId, thumbnailInput.files[0]);
         }
         
         closeCVTemplateModal();
@@ -2096,6 +2179,60 @@ async function uploadTemplateFile(templateId, file) {
         });
         
         xhr.open('POST', `${CONFIG.apiBaseUrl}/admin/cv-templates/${templateId}/file`);
+        xhr.setRequestHeader('Authorization', `Bearer ${currentToken}`);
+        xhr.send(formData);
+    });
+}
+
+async function uploadThumbnail(templateId, file) {
+    return new Promise((resolve, reject) => {
+        const formData = new FormData();
+        formData.append('thumbnail', file);
+        
+        const xhr = new XMLHttpRequest();
+        
+        xhr.upload.addEventListener('progress', (e) => {
+            if (e.lengthComputable) {
+                const percent = Math.round((e.loaded / e.total) * 100);
+                console.log(`Thumbnail upload: ${percent}%`);
+            }
+        });
+        
+        xhr.addEventListener('load', () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                    const data = JSON.parse(xhr.responseText);
+                    if (data.success) {
+                        resolve(data);
+                    } else {
+                        if (xhr.status === 503) {
+                            showNotification(data.message || 'Image storage not configured. Paste an image URL instead.', 'warning');
+                        } else {
+                            showNotification(data.message || 'Thumbnail upload failed', 'warning');
+                        }
+                        resolve(data);
+                    }
+                } catch (e) {
+                    reject(e);
+                }
+            } else {
+                let msg = 'Thumbnail upload failed';
+                try { const data = JSON.parse(xhr.responseText); msg = data.message || msg; } catch (_) {}
+                if (xhr.status === 503) {
+                    showNotification(msg, 'warning');
+                } else {
+                    showNotification(msg, 'warning');
+                }
+                resolve({ success: false, message: msg });
+            }
+        });
+        
+        xhr.addEventListener('error', () => {
+            showNotification('Thumbnail upload failed. Please check your connection.', 'warning');
+            resolve({ success: false, message: 'Network error' });
+        });
+        
+        xhr.open('POST', `${CONFIG.apiBaseUrl}/admin/cv-templates/${templateId}/thumbnail`);
         xhr.setRequestHeader('Authorization', `Bearer ${currentToken}`);
         xhr.send(formData);
     });
